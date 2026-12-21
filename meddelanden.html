@@ -296,21 +296,35 @@ function lasTema() {
 }
 
 // Platshållare — måste stämma överens med n8n-noden "Bygg meddelanden"
+// typ: 'workshop' = bara workshops, 'formular' = bara formulär, saknas = båda
 const PLATSHALLARE = [
   { kod:'{namn}',         etikett:'Namn',            hjalp:'Deltagarens fullständiga namn' },
   { kod:'{fornamn}',      etikett:'Förnamn',         hjalp:'Bara förnamnet' },
-  { kod:'{workshops}',    etikett:'Dina workshops',  hjalp:'Alla workshops med roll och partner' },
-  { kod:'{partners}',     etikett:'Dina partners',   hjalp:'Vem personen parats med, per workshop' },
-  { kod:'{roller}',       etikett:'Dina roller',     hjalp:'Förare eller följare, per workshop' },
-  { kod:'{workshopnamn}', etikett:'Workshopnamn',    hjalp:'Bara namnen på de workshops personen kommit in i' },
-  { kod:'{status}',       etikett:'Status',          hjalp:'Antagen, delvis antagen eller väntelista' },
-  { kod:'{antal}',        etikett:'Antal workshops', hjalp:'Hur många workshops personen fått plats i' },
-  { kod:'{pris}',         etikett:'Att betala',      hjalp:'Totalsumma för de workshops personen fått plats i' },
-  { kod:'{prisrader}',    etikett:'Prisspecifikation', hjalp:'Pris per workshop plus totalsumma' },
+  { kod:'{roll}',         etikett:'Roll',            hjalp:'Rollen personen angav i formuläret', typ:'formular' },
+  { kod:'{partner}',      etikett:'Partner',         hjalp:'Partnerns namn från formuläret (tomt om ingen)', typ:'formular' },
+  { kod:'{workshops}',    etikett:'Dina workshops',  hjalp:'Alla workshops med roll och partner', typ:'workshop' },
+  { kod:'{partners}',     etikett:'Dina partners',   hjalp:'Vem personen parats med, per workshop', typ:'workshop' },
+  { kod:'{roller}',       etikett:'Dina roller',     hjalp:'Förare eller följare, per workshop', typ:'workshop' },
+  { kod:'{workshopnamn}', etikett:'Workshopnamn',    hjalp:'Bara namnen på de workshops personen kommit in i', typ:'workshop' },
+  { kod:'{status}',       etikett:'Status',          hjalp:'Antagen, delvis antagen eller väntelista', typ:'workshop' },
+  { kod:'{antal}',        etikett:'Antal workshops', hjalp:'Hur många workshops personen fått plats i', typ:'workshop' },
+  { kod:'{pris}',         etikett:'Att betala',      hjalp:'Totalsumma för de workshops personen fått plats i', typ:'workshop' },
+  { kod:'{prisrader}',    etikett:'Prisspecifikation', hjalp:'Pris per workshop plus totalsumma', typ:'workshop' },
   { kod:'{event}',        etikett:'Eventnamn',       hjalp:'Namnet på eventet' },
   { kod:'{epost}',        etikett:'E-post',          hjalp:'Deltagarens e-postadress' },
   { kod:'{telefon}',      etikett:'Telefon',         hjalp:'Deltagarens telefonnummer' },
 ];
+
+function renderaPlatshallare() {
+  const typ = valtEventTyp || (String(valtEventId || '').startsWith('f_') ? 'formular' : 'workshop');
+  document.getElementById('platshallarKnappar').innerHTML = PLATSHALLARE
+    .filter(p => !p.typ || p.typ === typ)
+    .map(p =>
+      `<button type="button" class="btn btn-outline" style="padding:0.3rem 0.65rem;font-size:0.76rem;font-weight:700;"
+        onclick="infogaPlatshallare('${p.kod}')"
+        onmouseover="visaHjalp('${p.kod} — ${p.hjalp}')" onmouseout="visaHjalp('')">${p.etikett}</button>`
+    ).join('');
+}
 
 function ersattExempel(text, namn, titel) {
   const ws1 = '<b>Workshop 1. Alla nivåer: Teknik/Musikalitet</b>';
@@ -321,6 +335,8 @@ function ersattExempel(text, namn, titel) {
     .replace(/\{epost\}/g, 'anna@exempel.se')
     .replace(/\{telefon\}/g, '0701234567')
     .replace(/\{event\}/g, escHtml(titel || 'Eventet'))
+    .replace(/\{roll\}/g, 'Förare')
+    .replace(/\{partner\}/g, 'Hanna Svensson')
     .replace(/\{workshops\}/g, ws1 + ' — Förare, partner: Hanna Svensson\n' + ws2 + ' — Följare, partner: Stina Berg')
     .replace(/\{partners\}/g, ws1 + ': Hanna Svensson\n' + ws2 + ': Stina Berg')
     .replace(/\{roller\}/g, ws1 + ': Förare\n' + ws2 + ': Följare')
@@ -466,6 +482,7 @@ function toggleGrupp(id) {
 function gaSteg3() {
   if (!valdaGrupper.length) return;
   gaSteg(3);
+  renderaPlatshallare();
   uppdateraForhands();
 }
 
@@ -520,9 +537,15 @@ async function skickaMeddelande() {
     try { svar = raw ? JSON.parse(raw) : {}; } catch(_) {}
     if (Array.isArray(svar)) svar = svar[0] || {};
     const antal = svar.skickade != null ? svar.skickade : null;
-    document.getElementById('bekraftelseText').textContent = antal === null
+    const misslyckade = parseInt(svar.misslyckade) || 0;
+    if (antal === 0 && misslyckade > 0) {
+      throw new Error('Inget mejl kunde skickas. ' + ((svar.fel || [])[0] || 'Kontrollera Gmail-kopplingen i n8n.'));
+    }
+    let txt = antal === null
       ? 'E-post har skickats till alla valda mottagare.'
       : `E-post har skickats till ${antal} ${antal === 1 ? 'person' : 'personer'}.`;
+    if (misslyckade > 0) txt += ` ${misslyckade} mejl gick inte att skicka — kontrollera i n8n under Executions.`;
+    document.getElementById('bekraftelseText').textContent = txt;
     gaSteg(5);
   } catch (e) {
     visa('steg4Status','err','Fel vid sändning: ' + e.message);
@@ -554,11 +577,7 @@ window.addEventListener('DOMContentLoaded', () => {
   b.innerHTML = BODY_FONTS.map(f => `<option value="${f}">${f}</option>`).join('');
   h.value = 'Playfair Display'; b.value = 'Lato';
 
-  document.getElementById('platshallarKnappar').innerHTML = PLATSHALLARE.map(p =>
-    `<button type="button" class="btn btn-outline" style="padding:0.3rem 0.65rem;font-size:0.76rem;font-weight:700;"
-      onclick="infogaPlatshallare('${p.kod}')"
-      onmouseover="visaHjalp('${p.kod} — ${p.hjalp}')" onmouseout="visaHjalp('')">${p.etikett}</button>`
-  ).join('');
+  renderaPlatshallare();
 });
 </script>
 </body>
